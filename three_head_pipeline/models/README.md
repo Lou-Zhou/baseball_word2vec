@@ -59,9 +59,10 @@ calibration all come from the Baseball Savant leaderboard, which is then cached 
 python src/season_woba.py --run models/sequential/2025                      # season wOBA table with names
 python src/batter_neighbors.py --run models/sequential/2025                 # needs data/pitches_2025.parquet
 python src/neighbor_figure.py --run models/sequential/2025 --batter "Arraez"  # needs data/pitches_2025.parquet
+python src/trait_explorer.py --run models/sequential/2025                   # needs data/pitches_2025.parquet
 ```
 
-The last two also compute stats from the raw pitches, so download that season first:
+The last three also compute stats from the raw pitches, so download that season first:
 ```bash
 python src/load_data.py --season 2025
 ```

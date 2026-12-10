@@ -37,7 +37,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from features import OUTCOMES, PITCH_INPUTS, PitchPreprocessor, prepare_pitches, random_game_split
+from features import OUTCOMES, PitchPreprocessor, prepare_pitches, random_game_split
 from load_data import season_path
 from metrics import markdown_table, summary_metrics
 from model import CONTACT_TARGETS, VALUE_COLUMNS, ContactScaler, ThreeHeadModel, ValueScaler
@@ -82,7 +82,8 @@ def model_config(args, data):
     return dict(
         num_batters=len(data.preprocessor.player_maps["batter"]),
         num_pitchers=len(data.preprocessor.player_maps["pitcher"]),
-        num_pitch_features=len(PITCH_INPUTS), embedding_dim=args.embedding_dim, hidden_sizes=tuple(args.hidden),
+        num_pitch_features=len(data.preprocessor.pitch_inputs), embedding_dim=args.embedding_dim,
+        hidden_sizes=tuple(args.hidden),
         contact_hidden=tuple(args.contact_hidden), num_contact_targets=len(CONTACT_TARGETS),
         contact_inputs=args.contact_inputs, value_hidden=tuple(args.value_hidden), dropout=args.dropout,
     )

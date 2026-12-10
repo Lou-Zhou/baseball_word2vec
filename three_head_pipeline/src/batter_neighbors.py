@@ -32,23 +32,56 @@ def batter_profiles(paths):
     """Per-batter scouting stats from the raw pitches."""
     p = pd.concat([pd.read_parquet(path, columns=[
         "batter", "stand", "description", "events", "launch_speed", "launch_angle",
-        "plate_x", "plate_z", "sz_top", "sz_bot"]) for path in paths], ignore_index=True)
+        "plate_x", "plate_z", "sz_top", "sz_bot", "p_throws", "pitch_type", "woba_value", "woba_denom"])
+        for path in paths], ignore_index=True)
     swing = p.description.isin(WHIFFS | CONTACT)
     located = p.plate_x.notna() & p.plate_z.notna()
     out_zone = located & ~((p.plate_x.abs() <= 0.83) & p.plate_z.between(p.sz_bot, p.sz_top))
     in_play = p.description.eq("hit_into_play")
+    batted = in_play & p.launch_speed.notna() & p.launch_angle.notna()
+    breaking = p.pitch_type.isin(BREAKING)
+    pa_end = p.events.notna() & p.woba_denom.fillna(0).gt(0)
     p = p.assign(pa=p.events.notna(), k=p.events.isin(STRIKEOUTS), bb=p.events.isin(WALKS), swing=swing,
                  whiff=p.description.isin(WHIFFS), out_zone=out_zone, chase=out_zone & swing,
                  ev=p.launch_speed.where(in_play), la=p.launch_angle.where(in_play),
-                 hard=(p.launch_speed >= 95).where(in_play & p.launch_speed.notna()))
+                 hard=(p.launch_speed >= 95).where(in_play & p.launch_speed.notna()),
+                 barrel=is_barrel(p.launch_speed, p.launch_angle).astype(float).where(batted),
+                 brk_swing=breaking & swing, brk_whiff=breaking & p.description.isin(WHIFFS))
+    # Pitcher hand (L, R) and, per PA, whether the pitcher throws from the batter's own side.
+    same_side = p.stand.eq(p.p_throws)
+    for key, vs in (("L", p.p_throws.eq("L")), ("R", p.p_throws.eq("R")), ("same", same_side), ("opp", ~same_side)):
+        vs = pa_end & vs
+        p[f"wv_{key}"] = p.woba_value.fillna(0).where(vs, 0)
+        p[f"wd_{key}"] = p.woba_denom.fillna(0).where(vs, 0)
     g = p.groupby("batter")
+    sums = g[["wv_L", "wd_L", "wv_R", "wd_R", "wv_same", "wd_same", "wv_opp", "wd_opp",
+              "brk_swing", "brk_whiff"]].sum()
+    woba_same = sums.wv_same / sums.wd_same.where(sums.wd_same > 0)
+    woba_opp = sums.wv_opp / sums.wd_opp.where(sums.wd_opp > 0)
     stats = pd.DataFrame({
         "bats": g.stand.agg(lambda s: "S" if s.nunique() > 1 else s.iloc[0]),
         "k_pct": g.k.sum() / g.pa.sum(), "bb_pct": g.bb.sum() / g.pa.sum(),
         "whiff_pct": g.whiff.sum() / g.swing.sum(), "chase_pct": g.chase.sum() / g.out_zone.sum(),
         "ev": g.ev.mean(), "la": g.la.mean(), "hard_pct": g.hard.mean(),
+        "barrel_pct": g.barrel.mean(),
+        "whiff_brk": sums.brk_whiff / sums.brk_swing.where(sums.brk_swing > 0),
+        "woba_vl": sums.wv_L / sums.wd_L.where(sums.wd_L > 0), "pa_vl": sums.wd_L,
+        "woba_vr": sums.wv_R / sums.wd_R.where(sums.wd_R > 0), "pa_vr": sums.wd_R,
+        # Platoon split: wOBA against opposite-side pitchers minus against same-side pitchers.
+        # Switch hitters almost never face a same-side pitcher, so theirs is usually missing.
+        "platoon": woba_opp - woba_same, "pa_platoon": np.minimum(sums.wd_same, sums.wd_opp),
     })
     return stats.rename_axis("mlbam_id").reset_index()
+
+
+BREAKING = {"SL", "ST", "SV", "CU", "KC", "CS"}   # slider, sweeper, slurve, curveball, knuckle curve, slow curve
+
+
+def is_barrel(ev, la):
+    """Statcast barrel: 98+ mph with a launch-angle window of 26-30 deg at 98 mph that widens
+    to 8-50 deg at 116+ mph (interpolated linearly between)."""
+    over = (ev - 98).clip(0, 18)
+    return (ev >= 98) & (la >= 26 - over) & (la <= 30 + over * 20 / 18)
 
 
 def build_table(run_dir):

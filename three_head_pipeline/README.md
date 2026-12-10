@@ -18,8 +18,12 @@ One network, three heads, all sharing the same batter and pitcher embeddings:
 
 - **Pitch features**: release speed, position and extension; spin rate and axis; movement;
   location, including height relative to the batter's strike zone; speed and movement
-  relative to the pitcher's own fastball; handedness flags. Pitch type is not an input,
-  and pitches are not mirrored by handedness.
+  relative to the pitcher's own fastball; the pitcher's throwing hand. Pitch type is not
+  an input, and pitches are not mirrored by handedness.
+- **The batter's side is not an input.** There is no bats-right or same-side flag, so
+  anything the model needs to know about which side a batter hits from has to live in
+  his embedding. Models trained before this change (including `models/sequential`) used
+  both flags; their checkpoints record that and still load and decode correctly.
 - **Value target**: Statcast's `estimated_woba_using_speedangle` on balls in play, 0 on
   strikeouts, and the wOBA weight for walks and HBP. A batter's average target is his
   xwOBA, so the target is on the wOBA scale without batted-ball luck.
@@ -152,6 +156,9 @@ src/
   woba_readout.py     count-chain wOBA / K% / BB% / HR% readout
   embedding_woba.py   cross-validated MLP from embedding to wOBA / xwOBA
   batter_neighbors.py nearest-neighbor HTML explorer
+  trait_explorer.py   HTML page: add or subtract a trait direction (HR%, K%, BB%, handedness), decode the result
+  trait_stability.py  year-to-year stability of the trait directions across the sequential seasons
+  architecture_diagram.py  slide-ready network diagram (figures/architecture.png), sizes read from a run's config
   tune.py             Optuna hyperparameter search on season wOBA projection error
   paths.py            folders, config paths, Savant leaderboard cache
 ```

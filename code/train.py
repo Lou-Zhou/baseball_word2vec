@@ -1,8 +1,13 @@
 """Train the pitch outcome model and write an evaluation report.
 
-Example (from the repository root):
-    python code/train.py --data data/pitches_2023_2024.parquet \
+Examples (from the repository root):
+    # Date split: train before August, validate in August, test in September.
+    python code/train.py --data data/pitches_2024.parquet \
         --validation-start 2024-08-01 --test-start 2024-09-01
+
+    # Full-season split: hold out a random 5% + 5% of games from across the
+    # whole season, so every batter's embedding reflects his entire season.
+    python code/train.py --data data/pitches_2024.parquet --split full-season
 
 Models compared on the validation and test splits:
   nn_pitch     the neural network without player vectors
@@ -35,6 +40,22 @@ HITS = ["single", "double", "triple", "home_run"]
 # --------------------------------------------------------------------------
 # Training
 # --------------------------------------------------------------------------
+
+def random_game_split(frame, valid_fraction, test_fraction, seed):
+    """Hold out whole games at random from across the season.
+
+    Splitting by game keeps pitches from the same at-bat together, so the
+    held-out pitches are not near-copies of training pitches.
+    """
+    games = frame.game_pk.drop_duplicates().sample(frac=1.0, random_state=seed).to_numpy()
+    n_valid, n_test = int(len(games) * valid_fraction), int(len(games) * test_fraction)
+    valid_games, test_games = set(games[:n_valid]), set(games[n_valid:n_valid + n_test])
+    in_valid, in_test = frame.game_pk.isin(valid_games), frame.game_pk.isin(test_games)
+    splits = frame.loc[~in_valid & ~in_test].copy(), frame.loc[in_valid].copy(), frame.loc[in_test].copy()
+    if any(part.empty for part in splits):
+        raise ValueError("Train, validation, and test splits must each contain pitches")
+    return splits
+
 
 def to_device(tensors, device):
     return [t.to(device) for t in tensors]
@@ -247,8 +268,15 @@ def markdown_table(frame, floatfmt=".4f"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", type=Path, nargs="+", required=True, help="Parquet file(s) from load_data.py")
-    parser.add_argument("--validation-start", required=True, help="First date of the validation split")
-    parser.add_argument("--test-start", required=True, help="First date of the test split")
+    parser.add_argument("--split", choices=["date", "full-season"], default="date",
+                        help="date: split by --validation-start/--test-start; "
+                             "full-season: random games from the whole season are held out")
+    parser.add_argument("--validation-start", help="First date of the validation split (date split)")
+    parser.add_argument("--test-start", help="First date of the test split (date split)")
+    parser.add_argument("--valid-fraction", type=float, default=0.05,
+                        help="Share of games held out for validation/early stopping (full-season split)")
+    parser.add_argument("--test-fraction", type=float, default=0.05,
+                        help="Share of games held out for testing (full-season split)")
     parser.add_argument("--output-dir", type=Path, default=None, help="Default: runs/<timestamp>")
     parser.add_argument("--min-pitches", type=int, default=100,
                         help="Players with fewer training pitches share the unknown-player vector")
@@ -264,6 +292,10 @@ def main(argv=None):
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.split == "date" and not (args.validation_start and args.test_start):
+        parser.error("--split date needs --validation-start and --test-start")
+    if args.split == "full-season" and not 0 < args.valid_fraction + args.test_fraction < 1:
+        parser.error("--valid-fraction + --test-fraction must be between 0 and 1")
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -276,7 +308,13 @@ def main(argv=None):
     raw = pd.concat([pd.read_parquet(path) for path in args.data], ignore_index=True)
     pitches, clean_report = prepare_pitches(raw)
     print(f"Kept {clean_report['retained_rows']:,} of {clean_report['input_rows']:,} rows")
-    train, valid, test = chronological_split(pitches, args.validation_start, args.test_start)
+    if args.split == "date":
+        train, valid, test = chronological_split(pitches, args.validation_start, args.test_start)
+        split_text = f"validation from {args.validation_start}, test from {args.test_start}."
+    else:
+        train, valid, test = random_game_split(pitches, args.valid_fraction, args.test_fraction, args.seed)
+        split_text = (f"full-season split: random {args.valid_fraction:.0%} of games for validation and "
+                      f"{args.test_fraction:.0%} for test, drawn from the whole season.")
     splits = {"train": train, "valid": valid, "test": test}
     for name, part in splits.items():
         print(f"  {name:5s} {len(part):>9,} pitches  {part.game_date.min().date()} to {part.game_date.max().date()}")
@@ -380,8 +418,7 @@ def main(argv=None):
     report = [
         "# Pitch outcome model report", "",
         f"Data: {', '.join(str(p) for p in args.data)}",
-        f"Train {len(train):,} / valid {len(valid):,} / test {len(test):,} pitches; "
-        f"validation from {args.validation_start}, test from {args.test_start}.",
+        f"Train {len(train):,} / valid {len(valid):,} / test {len(test):,} pitches; {split_text}",
         f"Player vectors for {num_batters} batters and {num_pitchers} pitchers "
         f"(at least {args.min_pitches} training pitches); everyone else uses the shared unknown vector.",
         f"Pitch inputs ({len(PITCH_INPUTS)}): {', '.join(PITCH_INPUTS)}.", "",
@@ -412,7 +449,7 @@ def main(argv=None):
     (output_dir / "report.md").write_text("\n".join(report), encoding="utf-8")
     (output_dir / "config.json").write_text(json.dumps(
         {**{k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
-         "data": [str(p) for p in args.data], "continuous_features": list(CONTINUOUS_FEATURES)},
+         "data": [str(p.resolve()) for p in args.data], "continuous_features": list(CONTINUOUS_FEATURES)},
         indent=2), encoding="utf-8")
 
     print("\n" + headline.to_string(index=False, float_format=lambda v: f"{v:.4f}"))

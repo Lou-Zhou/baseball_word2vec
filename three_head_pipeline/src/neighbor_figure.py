@@ -32,7 +32,15 @@ STATS = {
     "hard_pct": ("Hard-hit rate (95+ mph)", lambda v: f"{100 * v:.0f}%", 100),
     "woba": ("wOBA", lambda v: f"{v:.3f}".lstrip("0"), 1),
     "xwoba": ("xwOBA", lambda v: f"{v:.3f}".lstrip("0"), 1),
+    "woba_vl": ("wOBA vs. left-handed pitchers", lambda v: f"{v:.3f}".lstrip("0"), 1),
+    "woba_vr": ("wOBA vs. right-handed pitchers", lambda v: f"{v:.3f}".lstrip("0"), 1),
+    "platoon": ("Platoon split: wOBA vs. opposite-side minus same-side pitchers",
+                lambda v: ("+" if v >= 0 else "−") + f"{abs(v):.3f}".lstrip("0"), 1),
+    "whiff_brk": ("Whiff rate vs. breaking balls (per swing)", lambda v: f"{100 * v:.0f}%", 100),
+    "barrel_pct": ("Barrel rate (per batted ball)", lambda v: f"{100 * v:.1f}".rstrip("0").rstrip(".") + "%", 100),
 }
+# The gray league dots for a split stat need this many PA in the split, so tiny samples don't stretch the axis.
+SPLIT_PA = {"woba_vl": "pa_vl", "woba_vr": "pa_vr", "platoon": "pa_platoon"}
 
 
 def main(argv=None):
@@ -42,7 +50,10 @@ def main(argv=None):
     parser.add_argument("--k", type=int, default=8, help="Neighbors to show")
     parser.add_argument("--min-pitches", type=int, default=500, help="Training pitches a neighbor needs")
     parser.add_argument("--min-pa", type=int, default=300, help="PA for the gray comparison batters")
-    parser.add_argument("--stats", nargs="+", default=["k_pct", "whiff_pct", "ev", "xwoba"], choices=list(STATS))
+    parser.add_argument("--stats", nargs="+", default=["platoon", "bb_pct", "whiff_brk", "barrel_pct"],
+                        choices=list(STATS))
+    parser.add_argument("--min-split-pa", type=int, default=100,
+                        help="PA vs. a hand that a gray comparison batter needs for the wOBA split rows")
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
 
@@ -88,16 +99,27 @@ def main(argv=None):
     for i, stat in enumerate(args.stats):
         label, fmt, _ = STATS[stat]
         ax = fig.add_subplot(grid[i, 1], facecolor=SURFACE)
-        values = league[stat].dropna()
+        # A split stat counts only with --min-split-pa PA on its smaller side, for every batter shown.
+        pool, near_vals, query_val = league, near[stat], query[stat]
+        if stat in SPLIT_PA:
+            n = SPLIT_PA[stat]
+            pool = league.loc[league[n] >= args.min_split_pa]
+            near_vals = near[stat].where(near[n] >= args.min_split_pa)
+            query_val = query_val if query[n] >= args.min_split_pa else np.nan
+        values = pool[stat].dropna()
         ax.scatter(values, rng.uniform(-0.3, 0.3, len(values)), s=14, color=MUTED, linewidth=0, zorder=1)
         # Line spans the dot band only, so it never crosses the batter's label below it.
         ax.axvline(values.median(), ymin=0.33, ymax=0.85, color=INK_2, linewidth=1, linestyle=(0, (3, 3)), zorder=2)
         ax.text(values.median(), 0.62, f"median {fmt(values.median())}", ha="center", fontsize=8, color=INK_2)
-        ax.scatter(near[stat], rng.uniform(-0.12, 0.12, len(near)), s=55, color=NEIGHBOR,
+        ax.scatter(near_vals, rng.uniform(-0.12, 0.12, len(near)), s=55, color=NEIGHBOR,
                    edgecolor=SURFACE, linewidth=1.5, zorder=3)
-        ax.scatter([query[stat]], [0], s=120, color=QUERY, edgecolor=SURFACE, linewidth=2, zorder=4)
-        ax.annotate(f"{last_name} {fmt(query[stat])}", (query[stat], 0), xytext=(0, -20),
-                    textcoords="offset points", ha="center", fontsize=8.5, color=INK)
+        if np.isfinite(query_val):
+            ax.scatter([query_val], [0], s=120, color=QUERY, edgecolor=SURFACE, linewidth=2, zorder=4)
+            ax.annotate(f"{last_name} {fmt(query_val)}", (query_val, 0), xytext=(0, -20),
+                        textcoords="offset points", ha="center", fontsize=8.5, color=INK)
+        else:   # e.g. a switch hitter has almost no same-side PA
+            ax.text(0.99, 0.05, f"{last_name}: too few PA", transform=ax.transAxes, ha="right",
+                    fontsize=8.5, color=INK_2)
         ax.set_ylim(-0.75, 0.85)
         ax.set_yticks([])
         ax.set_title(label, loc="left", fontsize=10, color=INK, pad=3)
@@ -116,7 +138,7 @@ def main(argv=None):
                fontsize=9, handletextpad=0.3, columnspacing=1.4)
     fig.text(0.02, 0.95, f"{query['name']}'s nearest neighbors in the {season} batter embedding space",
              fontsize=14, fontweight="bold", color=INK)
-    fig.text(0.02, 0.905, "Neighbors are found from the 16-dimensional embedding alone; "
+    fig.text(0.02, 0.905, f"Neighbors are found from the {unit.shape[1]}-dimensional embedding alone; "
              "the stats on the right were not model inputs.", fontsize=9.5, color=INK_2)
     fig.text(0.02, 0.025, f"Three-head pitch model trained on {season} Statcast data. Cosine similarity of "
              f"embeddings centered on the average batter; neighbors need {args.min_pitches}+ training pitches.",

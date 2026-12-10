@@ -57,11 +57,19 @@ CONTINUOUS_FEATURES = (
     "plate_x", "plate_z", "plate_z_in_zone",
     "speed_minus_fastball", "pfx_x_minus_fastball", "pfx_z_minus_fastball",
 )
+# The batter's side is deliberately not an input (no batter_bats_right / same_handed), so
+# whatever the model needs to know about it has to live in the batter embedding.
 BINARY_FEATURES = (
-    "batter_bats_right", "pitcher_throws_right", "same_handed",
+    "pitcher_throws_right",
     "release_spin_rate_missing", "spin_axis_missing", "release_extension_missing",
 )
 PITCH_INPUTS = CONTINUOUS_FEATURES + BINARY_FEATURES
+# Models trained before the batter-side flags were removed used these; their saved
+# preprocessors carry no feature list, so they load with this one and keep working.
+LEGACY_BINARY_FEATURES = (
+    "batter_bats_right", "pitcher_throws_right", "same_handed",
+    "release_spin_rate_missing", "spin_axis_missing", "release_extension_missing",
+)
 
 
 # --------------------------------------------------------------------------
@@ -201,7 +209,8 @@ def derive_pitch_features(frame, fastball_ref):
     out["same_handed"] = frame.stand.eq(frame.p_throws).astype("float64")
     for column in OPTIONAL_PITCH_FEATURES:
         out[f"{column}_missing"] = frame[column].isna().astype("float64")
-    return out.loc[:, list(PITCH_INPUTS)]
+    # Every column either feature set might use; the preprocessor picks its own.
+    return out.loc[:, list(CONTINUOUS_FEATURES) + list(LEGACY_BINARY_FEATURES)]
 
 
 class PitchPreprocessor:
@@ -211,13 +220,20 @@ class PitchPreprocessor:
     players never seen in training.
     """
 
-    def __init__(self, player_maps, fastball_ref, medians, means, stds, min_pitches):
+    def __init__(self, player_maps, fastball_ref, medians, means, stds, min_pitches, binary_features=None):
         self.player_maps = player_maps
         self.fastball_ref = fastball_ref
         self.medians = medians
         self.means = means
         self.stds = stds
         self.min_pitches = min_pitches
+        # None: a checkpoint saved before the feature list was stored, i.e. the legacy set.
+        self.binary_features = list(binary_features) if binary_features is not None else list(LEGACY_BINARY_FEATURES)
+
+    @property
+    def pitch_inputs(self):
+        """Names of the pitch-input columns, in order (the model's num_pitch_features is their count)."""
+        return list(CONTINUOUS_FEATURES) + self.binary_features
 
     @classmethod
     def fit(cls, train, min_pitches=100):
@@ -237,6 +253,7 @@ class PitchPreprocessor:
             {k: float(v) for k, v in filled.mean().items()},
             {k: float(v) for k, v in stds.items()},
             min_pitches,
+            BINARY_FEATURES,
         )
 
     def pitch_matrix(self, frame):
@@ -245,7 +262,7 @@ class PitchPreprocessor:
         continuous = raw.loc[:, list(CONTINUOUS_FEATURES)].fillna(pd.Series(self.medians))
         continuous = (continuous - pd.Series(self.means)) / pd.Series(self.stds)
         return np.concatenate(
-            [continuous.to_numpy(dtype=np.float32), raw.loc[:, list(BINARY_FEATURES)].to_numpy(dtype=np.float32)],
+            [continuous.to_numpy(dtype=np.float32), raw.loc[:, self.binary_features].to_numpy(dtype=np.float32)],
             axis=1,
         )
 
@@ -271,7 +288,7 @@ class PitchPreprocessor:
         return {
             "player_maps": self.player_maps, "fastball_ref": self.fastball_ref,
             "medians": self.medians, "means": self.means, "stds": self.stds,
-            "min_pitches": self.min_pitches,
+            "min_pitches": self.min_pitches, "binary_features": self.binary_features,
         }
 
     @classmethod

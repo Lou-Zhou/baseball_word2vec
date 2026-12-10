@@ -30,7 +30,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from features import CONTINUOUS_FEATURES, OUTCOMES, PITCH_INPUTS, PitchPreprocessor, prepare_pitches, random_game_split
+from features import CONTINUOUS_FEATURES, OUTCOMES, PitchPreprocessor, prepare_pitches, random_game_split
 from metrics import (calibrated_out_of_fold, calibration_table, errors, make_plots, markdown_table,
                      mean_out_of_fold, rate_table, summary_metrics)
 from model import CONTACT_TARGETS, VALUE_COLUMNS, ContactScaler, ThreeHeadModel, ValueScaler, three_head_loss
@@ -324,7 +324,7 @@ def main(argv=None):
 
     # ---- train ----
     model_config = dict(
-        num_batters=num_batters, num_pitchers=num_pitchers, num_pitch_features=len(PITCH_INPUTS),
+        num_batters=num_batters, num_pitchers=num_pitchers, num_pitch_features=len(preprocessor.pitch_inputs),
         embedding_dim=args.embedding_dim, hidden_sizes=tuple(args.hidden), contact_hidden=tuple(args.contact_hidden),
         num_contact_targets=len(CONTACT_TARGETS), contact_inputs=args.contact_inputs,
         value_hidden=tuple(args.value_hidden), dropout=args.dropout,

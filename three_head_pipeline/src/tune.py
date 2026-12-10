@@ -36,7 +36,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from features import PITCH_INPUTS, PitchPreprocessor, prepare_pitches, random_game_split
+from features import PitchPreprocessor, prepare_pitches, random_game_split
 from metrics import calibrated_out_of_fold, summary_metrics
 from model import CONTACT_TARGETS, VALUE_COLUMNS, ContactScaler, ThreeHeadModel, ValueScaler
 from paths import RUNS_DIR, portable_path, savant_woba
@@ -167,7 +167,7 @@ class Objective:
         model = ThreeHeadModel(
             num_batters=len(self.preprocessor.player_maps["batter"]),
             num_pitchers=len(self.preprocessor.player_maps["pitcher"]),
-            num_pitch_features=len(PITCH_INPUTS), embedding_dim=params["embedding_dim"],
+            num_pitch_features=len(self.preprocessor.pitch_inputs), embedding_dim=params["embedding_dim"],
             hidden_sizes=tuple(HIDDEN_CHOICES[params["hidden"]]),
             contact_hidden=tuple(CONTACT_CHOICES[params["contact_hidden"]]),
             value_hidden=tuple(VALUE_CHOICES[params["value_hidden"]]), dropout=params["dropout"],

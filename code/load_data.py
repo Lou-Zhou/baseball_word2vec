@@ -10,7 +10,14 @@ ID_COLUMNS = [
     "game_pk", "game_date", "game_type", "at_bat_number", "pitch_number",
     "batter", "pitcher", "stand", "p_throws", "balls", "strikes",
 ]
-OUTCOME_COLUMNS = ["description", "events"]
+# launch_speed/launch_angle and the wOBA columns are measured after the pitch:
+# training targets only (two- and three-head models), never model inputs.
+# woba_value / woba_denom are Statcast's per-PA wOBA credit (denom 0 for IBB,
+# sac bunts, etc.); estimated_woba_using_speedangle is xwOBA for a batted ball.
+OUTCOME_COLUMNS = [
+    "description", "events", "launch_speed", "launch_angle",
+    "woba_value", "woba_denom", "estimated_woba_using_speedangle",
+]
 # Measured before the ball reaches the batter; nothing here depends on the result.
 PITCH_COLUMNS = [
     "pitch_type",
