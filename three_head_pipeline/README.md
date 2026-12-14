@@ -67,6 +67,31 @@ Every script also runs on its own; `python src/<script>.py --help` lists its opt
 Season wOBA and xwOBA come from the Baseball Savant expected-stats leaderboard and are
 cached in `data/savant/`.
 
+## Project next-season embeddings
+
+Open [`playground.ipynb`](playground.ipynb) and run its cells to fit a hierarchical
+multioutput linear regression with player random intercepts. The backtest fits
+through 2024 to forecast 2025, then through 2025 to forecast 2026; the final fit
+produces 2027 projections. The workflow reads only the player-season embedding CSV.
+All preprocessing, regression fitting, prediction, evaluation, and export code is
+defined directly in the notebook; it does not import the project helper scripts.
+It reports embedding RMSE, standardized RMSE, and cosine similarity, then exports
+projected vectors. The regression conditions player effects on the first embedding
+and integrates missing annual outcomes out.
+
+From this folder, the same workflow can run without Jupyter:
+
+```bash
+python src/compare_forecasts.py
+```
+
+Results go to `runs/embedding_projections/`: `report.md`, embedding metric CSVs,
+per-player backtest predictions, optimizer diagnostics, `performance.png`, and
+`projected_2027_multioutput.csv`. The projection file contains only `mlbam_id`,
+`season`, and `dim_0` through `dim_31`. Settings are fixed before scoring; the
+notebook explains model assumptions and evaluation limits. No additional dependencies
+beyond `requirements.txt` are needed.
+
 ## Hyperparameter tuning
 
 `src/tune.py` uses Optuna to minimize the RMSE of the season wOBA projection. That
